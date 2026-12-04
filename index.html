@@ -110,9 +110,27 @@
   .spark .dot { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 2px var(--paper); pointer-events: none; }
   .spark .tip { position: absolute; top: -30px; transform: translateX(-50%); white-space: nowrap; background: var(--ink); color: var(--paper); font-size: 11px; padding: 4px 8px; pointer-events: none; }
   .spark.empty { font-size: 12px; color: var(--muted); border-top: 1px dashed var(--line); padding-top: 10px; }
-  .range { display: inline-flex; gap: 14px; margin-left: auto; }
-  .range button { font: 700 11px/1 var(--display) !important; letter-spacing: .6px; }
-  .range button[aria-pressed="true"] { color: var(--ink) !important; text-decoration: underline; text-underline-offset: 5px; }
+  .card { cursor: pointer; }
+  .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 12px; }
+  .acts .ring { margin-top: 0; }
+  .histbtn { border: 0; background: none; padding: 6px 0; color: var(--accent); font-size: 13px; font-weight: 600; cursor: pointer; }
+  /* 배터리 기록 창 */
+  dialog.hist { background: var(--paper); color: var(--ink); width: min(620px, calc(100% - 24px)); padding: 24px 24px 20px; }
+  .hist-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  .hist-head h2 { font-family: inherit; font-size: 22px; font-weight: 650; line-height: 1.3; text-transform: none; letter-spacing: -.6px; margin: 4px 0 0; }
+  #histClose { border: 0; background: none; color: var(--muted); font-size: 26px; line-height: 1; padding: 0 4px; cursor: pointer; }
+  .range { display: flex; gap: 18px; margin: 18px 0 36px; }
+  .range button { border: 0; background: none; padding: 0; color: var(--muted); font-size: 13px; font-weight: 600; cursor: pointer; }
+  .range button[aria-pressed="true"] { color: var(--ink); text-decoration: underline; text-underline-offset: 6px; }
+  #histChart { cursor: default; }
+  #histChart .spark { margin-top: 0; }
+  #histChart .spark svg { height: 180px; }
+  #histChart .spark .xh { height: 180px; }
+  #histChart .yl { position: absolute; left: 0; font-size: 10px; color: var(--muted); transform: translateY(-120%); pointer-events: none; }
+  #histChart .yl-top { top: 0; }
+  #histChart .yl-mid { top: 90px; }
+  #histChart .spark.empty { padding: 70px 0; text-align: center; border: 0; }
+  .hist-note { margin: 14px 0 0 !important; font-size: 13px !important; color: var(--soft) !important; }
   .ring { margin-top: 12px; display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px; border: 1.5px solid var(--ink); background: none; color: var(--ink); font: 800 11px/1 var(--display); letter-spacing: .6px; text-transform: uppercase; cursor: pointer; }
   .ring:hover { background: var(--ink); color: var(--paper); }
   .ring.on { background: var(--low); border-color: var(--low); color: #fff; animation: ringpulse 1s ease-in-out infinite; }
@@ -216,6 +234,18 @@
   </div>
 </footer>
 
+<dialog id="histDialog" class="hist" aria-labelledby="histName">
+  <div class="hist-head">
+    <div><span class="eyebrow" id="histProduct"></span><h2 id="histName"></h2></div>
+    <button id="histClose" aria-label="닫기">×</button>
+  </div>
+  <div class="range" id="histRange" role="group" aria-label="기간">
+    <button data-range="24">24시간</button><button data-range="168">7일</button>
+  </div>
+  <div id="histChart"></div>
+  <p class="hist-note" id="histNote"></p>
+</dialog>
+
 <dialog id="keyDialog">
   <form method="dialog" id="keyForm">
     <span class="eyebrow" style="color:#5a654e">Access key</span>
@@ -297,8 +327,7 @@ function renderFilters(list) {
   const items = [["all", "전체"], ["low", "충전 필요"], ["chg", "충전 중"], ["off", "오프라인"]];
   $("filters").innerHTML = items.map(([id, label]) =>
     `<button data-filter="${id}" aria-pressed="${filter === id}" class="${(id === "low" || id === "off") && n[id] ? "alert" : ""}">${label}<b>${n[id]}</b></button>`
-  ).join("") + `<span class="range" role="group" aria-label="그래프 기간">${[[24, "24H"], [168, "7D"]].map(([h, l]) =>
-    `<button data-range="${h}" aria-pressed="${range === h}">${l}</button>`).join("")}</span><span class="eyebrow">${list.length} devices</span>`;
+  ).join("") + `<span class="eyebrow">${list.length} devices</span>`;
 }
 
 // ── 배터리 기록 그래프 (기기마다 한 줄: 세로 0~100%, 가로 최근 24시간/7일) ──
@@ -332,6 +361,7 @@ function sparkHtml(d, now) {
   const label = `${range === 24 ? "24시간" : "7일"} 배터리 기록: ${first?.battery ?? "-"}%에서 ${last?.battery ?? "-"}%`;
   return `<div class="spark" data-id="${esc(d.device_id)}" tabindex="0" role="img" aria-label="${esc(label)}">
     ${sparkSvg(pts, now, range)}
+    <span class="yl yl-top">100%</span><span class="yl yl-mid">50%</span>
     <i class="xh" hidden></i><b class="dot" hidden></b><span class="tip" hidden></span>
     <div class="axis"><span>${range === 24 ? "24시간 전" : "7일 전"}</span><span>${range === 24 ? "12시간 전" : "3.5일 전"}</span><span>지금</span></div>
   </div>`;
@@ -389,9 +419,9 @@ function render(list) {
             <span>${esc(x.state)}</span>
           </div>
           <div class="level"><i style="width:${x.p ?? 0}%"></i></div>
-          ${sparkHtml(d, sparkNow)}
           <p class="meta">${ago(d.reported_at)}${temp ? " · " + temp : ""}<small>${storage}</small></p>
-          ${d.ringable ? `<button class="ring${ringing.has(d.device_id) ? " on" : ""}" data-id="${esc(d.device_id)}" data-name="${esc(d.name)}">${ringing.has(d.device_id) ? "■ 멈추기" : "♪ 울리기"}</button>` : ""}
+          <div class="acts"><button class="histbtn" data-id="${esc(d.device_id)}">배터리 기록 →</button>
+          ${d.ringable ? `<button class="ring${ringing.has(d.device_id) ? " on" : ""}" data-id="${esc(d.device_id)}" data-name="${esc(d.name)}">${ringing.has(d.device_id) ? "■ 멈추기" : "♪ 울리기"}</button>` : ""}</div>
           <button class="del" data-id="${esc(d.device_id)}" data-name="${esc(d.name)}" aria-label="${esc(d.name)} 목록에서 삭제">×</button>
         </div>
       </article>`;
@@ -404,14 +434,9 @@ function render(list) {
 async function refresh() {
   if (!accessKey) { askKey(); return; }
   try {
-    const [list, rows] = await Promise.all([
-      rpc("devdash_list", {}),
-      rpc("devdash_history", { p_hours: range }).catch(() => []),  // 기록을 못 불러와도 목록은 보여 줌
-    ]);
-    hist = {};
-    for (const r of rows || []) (hist[r.device_id] ||= []).push({ t: new Date(r.at).getTime(), battery: r.battery, charging: r.charging });
-    sparkNow = Date.now();
+    const list = await rpc("devdash_list", {});
     render(list);
+    if ($("histDialog").open) loadHist();
     $("updated").textContent = "Updated " + new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false });
   } catch (e) {
     if (e.status === 403 || /invalid key/.test(e.message)) { save(KEY_STORE, ""); accessKey = ""; askKey("키가 맞지 않아요"); return; }
@@ -429,15 +454,55 @@ $("keyForm").addEventListener("submit", () => {
 $("refresh").onclick = refresh;
 $("logout").onclick = () => { if (confirm("이 브라우저에 저장된 접근 키를 지울까요?")) { save(KEY_STORE, ""); accessKey = ""; askKey(); } };
 $("filters").addEventListener("click", (e) => {
-  const rb = e.target.closest("[data-range]");
-  if (rb) { range = Number(rb.dataset.range); save("devdash_range", String(range)); refresh(); return; }
   const b = e.target.closest("[data-filter]"); if (!b) return;
   filter = b.dataset.filter; save(FILTER_STORE, filter); render(lastList);
 });
-$("grid").addEventListener("pointermove", (e) => { const s = e.target.closest(".spark[data-id]"); if (s) sparkHover(s, e.clientX); });
-$("grid").addEventListener("pointerleave", (e) => { $("grid").querySelectorAll(".spark[data-id]").forEach(sparkLeave); }, true);
-$("grid").addEventListener("focusin", (e) => { const s = e.target.closest(".spark[data-id]"); if (s) { const b = s.querySelector("svg").getBoundingClientRect(); sparkHover(s, b.right - 1); } });
-$("grid").addEventListener("focusout", (e) => { const s = e.target.closest(".spark[data-id]"); if (s) sparkLeave(s); });
+// ── 배터리 기록 창: 카드(또는 '배터리 기록' 버튼)를 누르면 그 기기의 그래프를 따로 띄움 ──
+let histId = null;
+function openHist(id) {
+  const d = lastList.find(x => x.device_id === id); if (!d) return;
+  histId = id;
+  $("histProduct").textContent = d.display_name || code(d);
+  $("histName").textContent = d.name;
+  $("histDialog").showModal();
+  loadHist();
+}
+async function loadHist() {
+  [...$("histRange").children].forEach(b => b.setAttribute("aria-pressed", String(Number(b.dataset.range) === range)));
+  $("histChart").innerHTML = `<div class="spark empty"><span>불러오는 중…</span></div>`;
+  try {
+    const rows = await rpc("devdash_history", { p_hours: range });
+    hist = {};
+    for (const r of rows || []) (hist[r.device_id] ||= []).push({ t: new Date(r.at).getTime(), battery: r.battery, charging: r.charging });
+    sparkNow = Date.now();
+    const d = lastList.find(x => x.device_id === histId);
+    if (!d) return;
+    $("histChart").className = "tone-" + describe(d, sparkNow).tone;
+    $("histChart").innerHTML = sparkHtml(d, sparkNow);
+    const pts = (hist[histId] || []).filter(q => q.battery != null);
+    const chgN = pts.filter((q, i) => q.charging && !(pts[i - 1]?.charging)).length;
+    $("histNote").textContent = pts.length < 2 ? "" :
+      `최저 ${Math.min(...pts.map(q => q.battery))}% · 최고 ${Math.max(...pts.map(q => q.battery))}% · 충전 ${chgN}번`;
+  } catch (err) {
+    $("histChart").innerHTML = `<div class="spark empty"><span>기록을 불러오지 못했어요</span></div>`;
+  }
+}
+$("histRange").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-range]"); if (!b) return;
+  range = Number(b.dataset.range); save("devdash_range", String(range)); loadHist();
+});
+$("histClose").onclick = () => $("histDialog").close();
+$("histDialog").addEventListener("click", (e) => { if (e.target === $("histDialog")) $("histDialog").close(); });  // 바깥 누르면 닫기
+$("histChart").addEventListener("pointermove", (e) => { const s = e.target.closest(".spark[data-id]"); if (s) sparkHover(s, e.clientX); });
+$("histChart").addEventListener("pointerleave", () => $("histChart").querySelectorAll(".spark[data-id]").forEach(sparkLeave));
+$("histChart").addEventListener("focusin", (e) => { const s = e.target.closest(".spark[data-id]"); if (s) { const b = s.querySelector("svg").getBoundingClientRect(); sparkHover(s, b.right - 1); } });
+$("histChart").addEventListener("focusout", (e) => { const s = e.target.closest(".spark[data-id]"); if (s) sparkLeave(s); });
+$("grid").addEventListener("click", (e) => {
+  if (e.target.closest(".ring, .del")) return;
+  const hb = e.target.closest(".histbtn"), card = e.target.closest(".card");
+  if (hb) openHist(hb.dataset.id);
+  else if (card) openHist(card.querySelector(".histbtn")?.dataset.id);
+});
 // ── 기기 찾기: 눌러서 그 기기를 최대 음량으로 울리기 (앱이 1분 뒤 저절로 멈춤) ──
 const ringing = new Map();  // device_id → 표시 해제 타이머
 $("grid").addEventListener("click", async (e) => {
