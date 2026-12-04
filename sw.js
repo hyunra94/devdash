@@ -1,5 +1,5 @@
 // 홈 화면 설치용 최소 서비스 워커: 페이지 셸만 캐시, 데이터는 항상 네트워크
-const CACHE = "devdash-v4";
+const CACHE = "devdash-v5";
 const SHELL = ["./", "index.html", "manifest.webmanifest", "icon.svg"];
 
 self.addEventListener("install", (e) => {

@@ -97,6 +97,12 @@
   .meta small { display: block; color: var(--muted); font-size: 12px; }
   .del { position: absolute; top: 12px; right: -4px; width: 30px; height: 30px; border: 0; background: none; color: var(--muted); font-size: 18px; line-height: 1; padding: 0; }
   .del:hover { color: var(--low); }
+  .ring { margin-top: 12px; display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px; border: 1.5px solid var(--ink); background: none; color: var(--ink); font: 800 11px/1 var(--display); letter-spacing: .6px; text-transform: uppercase; cursor: pointer; }
+  .ring:hover { background: var(--ink); color: var(--paper); }
+  .ring.on { background: var(--low); border-color: var(--low); color: #fff; animation: ringpulse 1s ease-in-out infinite; }
+  .ring:disabled { opacity: .5; cursor: default; }
+  @keyframes ringpulse { 50% { opacity: .65; } }
+  @media (prefers-reduced-motion: reduce) { .ring.on { animation: none; } }
 
   .empty, .err { padding: 70px 20px; text-align: center; }
   .empty h2 { font-size: 24px; font-weight: 550; line-height: 1.7; margin: 0; }
@@ -307,6 +313,7 @@ function render(list) {
           </div>
           <div class="level"><i style="width:${x.p ?? 0}%"></i></div>
           <p class="meta">${ago(d.reported_at)}${temp ? " · " + temp : ""}<small>${storage}</small></p>
+          ${d.ringable ? `<button class="ring${ringing.has(d.device_id) ? " on" : ""}" data-id="${esc(d.device_id)}" data-name="${esc(d.name)}">${ringing.has(d.device_id) ? "■ 멈추기" : "♪ 울리기"}</button>` : ""}
           <button class="del" data-id="${esc(d.device_id)}" data-name="${esc(d.name)}" aria-label="${esc(d.name)} 목록에서 삭제">×</button>
         </div>
       </article>`;
@@ -340,6 +347,19 @@ $("logout").onclick = () => { if (confirm("이 브라우저에 저장된 접근 
 $("filters").addEventListener("click", (e) => {
   const b = e.target.closest("[data-filter]"); if (!b) return;
   filter = b.dataset.filter; save(FILTER_STORE, filter); render(lastList);
+});
+// ── 기기 찾기: 눌러서 그 기기를 최대 음량으로 울리기 (앱이 1분 뒤 저절로 멈춤) ──
+const ringing = new Map();  // device_id → 표시 해제 타이머
+$("grid").addEventListener("click", async (e) => {
+  const b = e.target.closest(".ring"); if (!b) return;
+  const id = b.dataset.id, stop = ringing.has(id);
+  b.disabled = true;
+  const r = await notifyApi({ action: stop ? "stop" : "ring", key: accessKey, device_id: id, from: "대시보드" }).catch(err => ({ error: err.message }));
+  b.disabled = false;
+  if (!r.ok) { alert(`${b.dataset.name}: ${r.error || "보내지 못했어요"}`); return; }
+  clearTimeout(ringing.get(id)); ringing.delete(id);
+  if (!stop) ringing.set(id, setTimeout(() => { ringing.delete(id); render(lastList); }, 60000));
+  render(lastList);
 });
 $("grid").addEventListener("click", async (e) => {
   const b = e.target.closest(".del"); if (!b) return;
