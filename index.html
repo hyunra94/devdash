@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>내 기기</title>
+<meta name="theme-color" content="#0f172a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<style>
+  :root {
+    --bg: #f4f5f7; --card: #ffffff; --text: #14171c; --muted: #6b7280; --line: #e5e7eb;
+    --ok: #16a34a; --warn: #d97706; --bad: #dc2626; --accent: #2563eb; --track: #eceef1;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1115; --card: #181b21; --text: #e9ebef; --muted: #9aa1ad; --line: #272b33;
+      --ok: #22c55e; --warn: #f59e0b; --bad: #f87171; --accent: #60a5fa; --track: #262a31;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, "Pretendard", "Noto Sans KR", system-ui, sans-serif;
+    padding: max(16px, env(safe-area-inset-top)) 16px 32px;
+  }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; max-width: 1100px; margin: 8px auto 16px; }
+  h1 { font-size: 22px; margin: 0; }
+  .sub { color: var(--muted); font-size: 13px; }
+  button { font: inherit; cursor: pointer; }
+  .icon-btn { background: none; border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 6px 10px; font-size: 13px; }
+  .summary { display: flex; gap: 8px; flex-wrap: wrap; max-width: 1100px; margin: 0 auto 16px; }
+  .chip { background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; font-size: 13px; }
+  .chip b { font-variant-numeric: tabular-nums; }
+  .chip.bad b { color: var(--bad); } .chip.warn b { color: var(--warn); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; max-width: 1100px; margin: 0 auto; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; position: relative; }
+  .card.offline { opacity: .6; }
+  .name { font-weight: 600; font-size: 16px; padding-right: 24px; }
+  .model { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .bat { display: flex; align-items: center; gap: 10px; margin: 14px 0 10px; }
+  .pct { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; min-width: 72px; }
+  .bar { flex: 1; height: 10px; background: var(--track); border-radius: 999px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; border-radius: 999px; }
+  .meta { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; gap: 8px; flex-wrap: wrap; }
+  .badge { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 999px; margin-top: 10px; }
+  .badge.off { background: color-mix(in srgb, var(--bad) 15%, transparent); color: var(--bad); }
+  .badge.chg { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }
+  .del { position: absolute; top: 10px; right: 10px; background: none; border: none; color: var(--muted); font-size: 16px; padding: 2px 6px; }
+  .empty, .err { max-width: 1100px; margin: 24px auto; color: var(--muted); text-align: center; }
+  .err { color: var(--bad); }
+  dialog { border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--text); padding: 20px; width: min(420px, calc(100% - 32px)); }
+  dialog::backdrop { background: rgba(0,0,0,.4); }
+  dialog input { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; margin: 10px 0; }
+  .primary { background: var(--accent); color: #fff; border: none; border-radius: 8px; padding: 10px 16px; width: 100%; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>내 기기</h1>
+    <div class="sub" id="updated">불러오는 중…</div>
+  </div>
+  <div>
+    <button class="icon-btn" id="pushBtn" title="이 기기로 알림 받기" hidden>🔔 알림 켜기</button>
+    <button class="icon-btn" id="refresh" title="새로고침">↻</button>
+    <button class="icon-btn" id="logout" title="접근 키 지우기">키</button>
+  </div>
+</header>
+<div class="summary" id="summary"></div>
+<div class="grid" id="grid"></div>
+<div id="msg"></div>
+
+<dialog id="keyDialog">
+  <form method="dialog" id="keyForm">
+    <div style="font-weight:600">접근 키 입력</div>
+    <div class="sub" style="margin-top:4px">프로젝트 폴더의 secret.local.txt 내용입니다. 이 브라우저에만 저장됩니다.</div>
+    <input id="keyInput" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="48자리 키">
+    <button class="primary" type="submit">확인</button>
+  </form>
+</dialog>
+
+<script>
+const SUPABASE_URL = "https://ulrfeuafmbbobxnklnuy.supabase.co";
+const SUPABASE_KEY = "sb_publishable_cSB0pp5RkvngY4VUD8as3Q_P_0X7QWn";
+const OFFLINE_MIN = 180;   // 이 시간(분) 이상 보고가 없으면 오프라인으로 표시
+const LOW = 20, MID = 50;
+const KEY_STORE = "devdash_key";
+
+const $ = (id) => document.getElementById(id);
+let accessKey = load();
+
+function load() { try { return localStorage.getItem(KEY_STORE) || ""; } catch { return ""; } }
+function save(v) { try { v ? localStorage.setItem(KEY_STORE, v) : localStorage.removeItem(KEY_STORE); } catch {} }
+
+async function rpc(fn, args) {
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, {
+    method: "POST",
+    headers: { apikey: SUPABASE_KEY, "Content-Type": "application/json" },
+    body: JSON.stringify({ p_key: accessKey, ...args }),
+  });
+  if (!r.ok) {
+    const t = await r.text();
+    const e = new Error(t); e.status = r.status; throw e;
+  }
+  const t = await r.text();
+  return t ? JSON.parse(t) : null;
+}
+
+function ago(iso) {
+  const m = Math.floor((Date.now() - new Date(iso)) / 60000);
+  if (m < 1) return "방금";
+  if (m < 60) return `${m}분 전`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}시간 전`;
+  return `${Math.floor(h / 24)}일 전`;
+}
+function color(p) { return p <= LOW ? "var(--bad)" : p <= MID ? "var(--warn)" : "var(--ok)"; }
+function gb(mb) { return mb == null ? "-" : (mb / 1024).toFixed(mb < 10240 ? 1 : 0) + "GB"; }
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+function render(list) {
+  const now = Date.now();
+  let low = 0, off = 0, chg = 0;
+  const cards = list.map(d => {
+    const mins = (now - new Date(d.reported_at)) / 60000;
+    const offline = mins > OFFLINE_MIN;
+    const p = d.battery;
+    if (offline) off++;
+    if (d.charging) chg++;
+    if (p != null && p <= LOW && !d.charging) low++;
+    const plug = { ac: "충전기", usb: "USB", wireless: "무선" }[d.plug] || "";
+    return `
+      <div class="card ${offline ? "offline" : ""}">
+        <button class="del" data-id="${esc(d.device_id)}" data-name="${esc(d.name)}" title="목록에서 삭제">×</button>
+        <div class="name">${esc(d.name)}</div>
+        <div class="model">${esc(d.model)}</div>
+        <div class="bat">
+          <div class="pct" style="color:${p == null ? "var(--muted)" : color(p)}">${p == null ? "-" : p + "%"}</div>
+          <div class="bar"><i style="width:${p ?? 0}%;background:${p == null ? "transparent" : color(p)}"></i></div>
+        </div>
+        <div class="meta">
+          <span>${ago(d.reported_at)}</span>
+          <span>${d.temperature != null ? d.temperature.toFixed(1) + "°C · " : ""}여유 ${gb(d.storage_free_mb)} / ${gb(d.storage_total_mb)}</span>
+        </div>
+        ${offline ? `<span class="badge off">오프라인 · 방전 의심</span>` : d.charging ? `<span class="badge chg">⚡ 충전 중${plug ? " · " + plug : ""}</span>` : ""}
+      </div>`;
+  });
+  $("grid").innerHTML = cards.join("");
+  $("summary").innerHTML = list.length ? `
+    <span class="chip">기기 <b>${list.length}</b></span>
+    <span class="chip ${low ? "bad" : ""}">충전 필요 <b>${low}</b></span>
+    <span class="chip">충전 중 <b>${chg}</b></span>
+    <span class="chip ${off ? "warn" : ""}">오프라인 <b>${off}</b></span>` : "";
+  $("msg").innerHTML = list.length ? "" : `<div class="empty">아직 보고한 기기가 없어요. 기기에 리포터 앱을 설치하고 "저장하고 지금 보고"를 눌러 주세요.</div>`;
+}
+
+async function refresh() {
+  if (!accessKey) { askKey(); return; }
+  try {
+    const list = await rpc("devdash_list", {});
+    render(list);
+    $("updated").textContent = "갱신 " + new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
+  } catch (e) {
+    if (e.status === 403 || /invalid key/.test(e.message)) { save(""); accessKey = ""; askKey("키가 맞지 않아요."); return; }
+    $("msg").innerHTML = `<div class="err">불러오기 실패: ${esc(e.message).slice(0, 200)}</div>`;
+  }
+}
+
+function askKey(note) {
+  if (note) $("keyInput").placeholder = note;
+  if (!$("keyDialog").open) $("keyDialog").showModal();
+}
+$("keyForm").addEventListener("submit", () => {
+  accessKey = $("keyInput").value.trim(); save(accessKey); $("keyInput").value = ""; refresh();
+});
+$("refresh").onclick = refresh;
+$("logout").onclick = () => { if (confirm("이 브라우저에 저장된 접근 키를 지울까요?")) { save(""); accessKey = ""; askKey(); } };
+$("grid").addEventListener("click", async (e) => {
+  const b = e.target.closest(".del"); if (!b) return;
+  if (!confirm(`'${b.dataset.name}'을(를) 목록에서 지울까요? 앱이 다시 보고하면 다시 나타납니다.`)) return;
+  try { await rpc("devdash_remove", { p_device_id: b.dataset.id }); refresh(); } catch (err) { alert(err.message); }
+});
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+setInterval(() => { if (!document.hidden) refresh(); }, 60000);
+
+// ── 웹 푸시: 이 기기(브라우저)로 배터리 부족·연결 끊김 알림 받기 ──
+const NOTIFY_URL = `${SUPABASE_URL}/functions/v1/devdash-notify`;
+const pushSupported = window.isSecureContext && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+let swReg = null;
+
+async function notifyApi(body) {
+  const r = await fetch(NOTIFY_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok && !j.error) j.error = `HTTP ${r.status}`;
+  return j;
+}
+function b64uToBytes(s) {
+  const b = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - s.length % 4) % 4));
+  return Uint8Array.from(b, c => c.charCodeAt(0));
+}
+async function updatePushBtn() {
+  const btn = $("pushBtn");
+  if (!pushSupported || !swReg) { btn.hidden = true; return; }
+  btn.hidden = false;
+  const sub = await swReg.pushManager.getSubscription();
+  btn.textContent = sub && Notification.permission === "granted" ? "🔔 알림 켜짐" : "🔔 알림 켜기";
+}
+async function enablePush() {
+  if (!accessKey) { askKey(); return; }
+  const btn = $("pushBtn");
+  const existing = await swReg.pushManager.getSubscription();
+  if (existing && Notification.permission === "granted") {
+    const act = prompt("알림이 켜져 있어요. 시험 알림은 1, 이 기기 알림 끄기는 2를 입력하세요.", "1");
+    if (act === "1") {
+      const t = await notifyApi({ action: "test", key: accessKey });
+      alert(t.ok ? `시험 알림을 보냈어요 (${t.sent}개 기기)` : `실패: ${t.error}`);
+    } else if (act === "2") {
+      try { await rpc("devdash_unsubscribe", { p_endpoint: existing.endpoint }); } catch {}
+      await existing.unsubscribe();
+      updatePushBtn();
+    }
+    return;
+  }
+  btn.disabled = true;
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== "granted") { alert("알림 권한이 거부됐어요. 브라우저 사이트 설정에서 알림을 허용해 주세요."); return; }
+    const k = await notifyApi({ action: "key" });
+    if (!k.ok) throw new Error(k.error || "공개 키를 받지 못했어요");
+    if (existing) await existing.unsubscribe().catch(() => {});
+    const sub = await swReg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToBytes(k.key) });
+    const j = sub.toJSON();
+    const label = (navigator.userAgentData?.platform || navigator.platform || "") + " · " + new Date().toLocaleDateString("ko-KR");
+    await rpc("devdash_subscribe", { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth, p_label: label });
+    const t = await notifyApi({ action: "test", key: accessKey });
+    alert(t.ok ? "알림을 켰어요. 시험 알림이 곧 도착해요." : `구독은 됐지만 시험 알림 실패: ${t.error}`);
+  } catch (e) {
+    alert("알림 켜기 실패: " + (e.message || e).toString().slice(0, 200));
+  } finally {
+    btn.disabled = false;
+    updatePushBtn();
+  }
+}
+$("pushBtn").onclick = enablePush;
+
+if ("serviceWorker" in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register("sw.js")
+    .then(() => navigator.serviceWorker.ready)
+    .then(r => { swReg = r; updatePushBtn(); })
+    .catch(() => {});
+}
+refresh();
+</script>
+</body>
+</html>
