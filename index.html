@@ -97,6 +97,22 @@
   .meta small { display: block; color: var(--muted); font-size: 12px; }
   .del { position: absolute; top: 12px; right: -4px; width: 30px; height: 30px; border: 0; background: none; color: var(--muted); font-size: 18px; line-height: 1; padding: 0; }
   .del:hover { color: var(--low); }
+  /* 배터리 기록 그래프 */
+  .spark { position: relative; margin-top: 14px; outline-offset: 4px; touch-action: pan-y; }
+  .spark svg { display: block; width: 100%; height: 56px; overflow: visible; }
+  .spark path { fill: none; stroke-width: 2px; stroke-linejoin: round; stroke-linecap: round; }
+  .tone-ok .spark path { stroke: var(--ok); } .tone-mid .spark path { stroke: var(--mid); }
+  .tone-low .spark path { stroke: var(--low); } .tone-off .spark path, .tone-none .spark path { stroke: var(--off); }
+  .spark .grid { stroke: var(--line); stroke-width: 1px; }
+  .spark .chg rect { fill: var(--ok); opacity: .1; }
+  .spark .axis { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted); margin-top: 4px; }
+  .spark .xh { position: absolute; top: 0; height: 56px; width: 1px; background: var(--ink); opacity: .35; pointer-events: none; }
+  .spark .dot { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 2px var(--paper); pointer-events: none; }
+  .spark .tip { position: absolute; top: -30px; transform: translateX(-50%); white-space: nowrap; background: var(--ink); color: var(--paper); font-size: 11px; padding: 4px 8px; pointer-events: none; }
+  .spark.empty { font-size: 12px; color: var(--muted); border-top: 1px dashed var(--line); padding-top: 10px; }
+  .range { display: inline-flex; gap: 14px; margin-left: auto; }
+  .range button { font: 700 11px/1 var(--display) !important; letter-spacing: .6px; }
+  .range button[aria-pressed="true"] { color: var(--ink) !important; text-decoration: underline; text-underline-offset: 5px; }
   .ring { margin-top: 12px; display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px; border: 1.5px solid var(--ink); background: none; color: var(--ink); font: 800 11px/1 var(--display); letter-spacing: .6px; text-transform: uppercase; cursor: pointer; }
   .ring:hover { background: var(--ink); color: var(--paper); }
   .ring.on { background: var(--low); border-color: var(--low); color: #fff; animation: ringpulse 1s ease-in-out infinite; }
@@ -222,6 +238,9 @@ if (new URLSearchParams(location.search).has("app")) document.documentElement.cl
 let accessKey = load(KEY_STORE);
 let filter = load(FILTER_STORE) || "all";
 let lastList = [];
+let range = Number(load("devdash_range")) === 168 ? 168 : 24;  // 그래프 기간(시간)
+let hist = {};          // device_id → [{t, battery, charging}]
+let sparkNow = Date.now();
 
 function load(k) { try { return localStorage.getItem(k) || ""; } catch { return ""; } }
 function save(k, v) { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} }
@@ -278,8 +297,66 @@ function renderFilters(list) {
   const items = [["all", "전체"], ["low", "충전 필요"], ["chg", "충전 중"], ["off", "오프라인"]];
   $("filters").innerHTML = items.map(([id, label]) =>
     `<button data-filter="${id}" aria-pressed="${filter === id}" class="${(id === "low" || id === "off") && n[id] ? "alert" : ""}">${label}<b>${n[id]}</b></button>`
-  ).join("") + `<span class="eyebrow">${list.length} devices</span>`;
+  ).join("") + `<span class="range" role="group" aria-label="그래프 기간">${[[24, "24H"], [168, "7D"]].map(([h, l]) =>
+    `<button data-range="${h}" aria-pressed="${range === h}">${l}</button>`).join("")}</span><span class="eyebrow">${list.length} devices</span>`;
 }
+
+// ── 배터리 기록 그래프 (기기마다 한 줄: 세로 0~100%, 가로 최근 24시간/7일) ──
+const W = 300, H = 64;
+function sparkSvg(pts, now, hours) {
+  const t0 = now - hours * 3600e3;
+  const x = t => ((t - t0) / (now - t0)) * W;
+  const y = p => H - (p / 100) * H;
+  const gapMs = Math.max(3 * 3600e3, hours * 3600e3 / 24);  // 이 이상 비면 꺼져 있던 것으로 보고 선을 끊음
+  let path = "", bands = "", prev = null;
+  for (const q of pts) {
+    if (q.battery == null) { prev = null; continue; }
+    const cmd = prev && q.t - prev.t <= gapMs ? "L" : "M";
+    path += `${cmd}${x(q.t).toFixed(1)},${y(q.battery).toFixed(1)}`;
+    if (prev && prev.charging && q.t - prev.t <= gapMs) bands += `<rect x="${x(prev.t).toFixed(1)}" y="0" width="${Math.max(1, x(q.t) - x(prev.t)).toFixed(1)}" height="${H}"/>`;
+    prev = q;
+  }
+  const last = pts[pts.length - 1];
+  if (last && last.charging && last.battery != null) bands += `<rect x="${x(last.t).toFixed(1)}" y="0" width="${Math.max(1, W - x(last.t)).toFixed(1)}" height="${H}"/>`;
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
+    <g class="chg">${bands}</g>
+    <line class="grid" x1="0" x2="${W}" y1="${H / 2}" y2="${H / 2}" vector-effect="non-scaling-stroke"/>
+    <line class="grid" x1="0" x2="${W}" y1="${H - .5}" y2="${H - .5}" vector-effect="non-scaling-stroke"/>
+    <path d="${path}" vector-effect="non-scaling-stroke"/>
+  </svg>`;
+}
+function sparkHtml(d, now) {
+  const pts = (hist[d.device_id] || []);
+  if (pts.length < 2) return `<div class="spark empty"><span>기록이 쌓이면 ${range === 24 ? "24시간" : "7일"} 그래프가 보여요</span></div>`;
+  const first = pts.find(q => q.battery != null), last = [...pts].reverse().find(q => q.battery != null);
+  const label = `${range === 24 ? "24시간" : "7일"} 배터리 기록: ${first?.battery ?? "-"}%에서 ${last?.battery ?? "-"}%`;
+  return `<div class="spark" data-id="${esc(d.device_id)}" tabindex="0" role="img" aria-label="${esc(label)}">
+    ${sparkSvg(pts, now, range)}
+    <i class="xh" hidden></i><b class="dot" hidden></b><span class="tip" hidden></span>
+    <div class="axis"><span>${range === 24 ? "24시간 전" : "7일 전"}</span><span>${range === 24 ? "12시간 전" : "3.5일 전"}</span><span>지금</span></div>
+  </div>`;
+}
+function fmtTime(t) {
+  const d = new Date(t), today = new Date().toDateString() === d.toDateString();
+  return (today ? "" : `${d.getMonth() + 1}/${d.getDate()} `) + d.toLocaleTimeString("ko-KR", { hour: "numeric", minute: "2-digit" });
+}
+function sparkHover(el, clientX) {
+  const pts = (hist[el.dataset.id] || []).filter(q => q.battery != null);
+  if (!pts.length) return;
+  const box = el.querySelector("svg").getBoundingClientRect();
+  const now = sparkNow, t0 = now - range * 3600e3;
+  const t = t0 + Math.min(1, Math.max(0, (clientX - box.left) / box.width)) * (now - t0);
+  let best = pts[0];
+  for (const q of pts) if (Math.abs(q.t - t) < Math.abs(best.t - t)) best = q;
+  const px = ((best.t - t0) / (now - t0)) * box.width, py = box.height - (best.battery / 100) * box.height;
+  const xh = el.querySelector(".xh"), dot = el.querySelector(".dot"), tip = el.querySelector(".tip");
+  xh.hidden = dot.hidden = tip.hidden = false;
+  xh.style.left = px + "px";
+  dot.style.left = px + "px"; dot.style.top = py + "px";
+  tip.textContent = `${fmtTime(best.t)} · ${best.battery}%${best.charging ? " · 충전 중" : ""}`;
+  tip.style.left = Math.min(Math.max(px, 70), box.width - 70) + "px";
+}
+function sparkLeave(el) { el.querySelectorAll(".xh,.dot,.tip").forEach(n => n.hidden = true); }
 
 function render(list) {
   lastList = list;
@@ -312,6 +389,7 @@ function render(list) {
             <span>${esc(x.state)}</span>
           </div>
           <div class="level"><i style="width:${x.p ?? 0}%"></i></div>
+          ${sparkHtml(d, sparkNow)}
           <p class="meta">${ago(d.reported_at)}${temp ? " · " + temp : ""}<small>${storage}</small></p>
           ${d.ringable ? `<button class="ring${ringing.has(d.device_id) ? " on" : ""}" data-id="${esc(d.device_id)}" data-name="${esc(d.name)}">${ringing.has(d.device_id) ? "■ 멈추기" : "♪ 울리기"}</button>` : ""}
           <button class="del" data-id="${esc(d.device_id)}" data-name="${esc(d.name)}" aria-label="${esc(d.name)} 목록에서 삭제">×</button>
@@ -326,7 +404,13 @@ function render(list) {
 async function refresh() {
   if (!accessKey) { askKey(); return; }
   try {
-    const list = await rpc("devdash_list", {});
+    const [list, rows] = await Promise.all([
+      rpc("devdash_list", {}),
+      rpc("devdash_history", { p_hours: range }).catch(() => []),  // 기록을 못 불러와도 목록은 보여 줌
+    ]);
+    hist = {};
+    for (const r of rows || []) (hist[r.device_id] ||= []).push({ t: new Date(r.at).getTime(), battery: r.battery, charging: r.charging });
+    sparkNow = Date.now();
     render(list);
     $("updated").textContent = "Updated " + new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false });
   } catch (e) {
@@ -345,9 +429,15 @@ $("keyForm").addEventListener("submit", () => {
 $("refresh").onclick = refresh;
 $("logout").onclick = () => { if (confirm("이 브라우저에 저장된 접근 키를 지울까요?")) { save(KEY_STORE, ""); accessKey = ""; askKey(); } };
 $("filters").addEventListener("click", (e) => {
+  const rb = e.target.closest("[data-range]");
+  if (rb) { range = Number(rb.dataset.range); save("devdash_range", String(range)); refresh(); return; }
   const b = e.target.closest("[data-filter]"); if (!b) return;
   filter = b.dataset.filter; save(FILTER_STORE, filter); render(lastList);
 });
+$("grid").addEventListener("pointermove", (e) => { const s = e.target.closest(".spark[data-id]"); if (s) sparkHover(s, e.clientX); });
+$("grid").addEventListener("pointerleave", (e) => { $("grid").querySelectorAll(".spark[data-id]").forEach(sparkLeave); }, true);
+$("grid").addEventListener("focusin", (e) => { const s = e.target.closest(".spark[data-id]"); if (s) { const b = s.querySelector("svg").getBoundingClientRect(); sparkHover(s, b.right - 1); } });
+$("grid").addEventListener("focusout", (e) => { const s = e.target.closest(".spark[data-id]"); if (s) sparkLeave(s); });
 // ── 기기 찾기: 눌러서 그 기기를 최대 음량으로 울리기 (앱이 1분 뒤 저절로 멈춤) ──
 const ringing = new Map();  // device_id → 표시 해제 타이머
 $("grid").addEventListener("click", async (e) => {
